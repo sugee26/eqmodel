@@ -1,0 +1,10 @@
+torch
+transformers>=5
+trl>=1
+peft
+datasets
+accelerate
+scikit-learn
+matplotlib
+fastapi
+uvicorn
