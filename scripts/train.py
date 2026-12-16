@@ -11,7 +11,9 @@ from datasets import Dataset
 from transformers import AutoTokenizer, AutoModelForCausalLM
 from peft import LoraConfig
 tok=AutoTokenizer.from_pretrained(BASE); tok.padding_side="left"
-gpu=torch.cuda.is_available(); dt=torch.float16 if gpu else torch.float32
+gpu=torch.cuda.is_available(); # Large GPUs (>40 GB): 8x the micro-batch with the same examples per optimizer step, bf16, no checkpointing.
+BIG=gpu and torch.cuda.get_device_properties(0).total_memory>40e9
+dt=(torch.bfloat16 if BIG else torch.float16) if gpu else torch.float32
 lora=LoraConfig(r=32,lora_alpha=64,lora_dropout=0.05,target_modules=["q_proj","k_proj","v_proj","o_proj","gate_proj","up_proj","down_proj"],task_type="CAUSAL_LM")
 
 import subprocess
@@ -44,7 +46,11 @@ class LiveCB(TrainerCallback):
 def common_args(name,**kw):
     d=dict(output_dir=f"{RUN}/{name}",per_device_train_batch_size=2 if gpu else 1,gradient_accumulation_steps=8,learning_rate=kw.pop("lr",1e-4),
       logging_steps=5,save_strategy="no",report_to="none",fp16=gpu,max_steps=2 if SMOKE else -1,gradient_checkpointing=True,use_cpu=not gpu)
-    d.update(kw); return d
+    d.update(kw)
+    if BIG:
+        micro=d["per_device_train_batch_size"]*d["gradient_accumulation_steps"]
+        d.update(per_device_train_batch_size=micro,gradient_accumulation_steps=1,fp16=False,bf16=True,gradient_checkpointing=False,tf32=True)
+    return d
 def load(tag="base"):
     return apply_adapters(AutoModelForCausalLM.from_pretrained(BASE,dtype=dt),RUN,tag)
 def dump_log(trainer,name):
