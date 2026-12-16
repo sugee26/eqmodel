@@ -5,10 +5,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from common import *
 from transformers import AutoTokenizer, AutoModelForCausalLM
-from peft import PeftModel
 BASE=os.environ.get("BASE","Qwen/Qwen2.5-1.5B-Instruct"); RUN=os.environ.get("RUN","runs/eq1"); TAG=os.environ.get("TAG","grpo")
 tok=AutoTokenizer.from_pretrained(BASE); m=AutoModelForCausalLM.from_pretrained(BASE,dtype=torch.float16 if torch.cuda.is_available() else torch.float32,device_map="auto" if torch.cuda.is_available() else None)
-if os.path.exists(f"{RUN}/{TAG}"): m=PeftModel.from_pretrained(m,f"{RUN}/{TAG}").merge_and_unload()
+m=apply_adapters(m,RUN,TAG)
 app=FastAPI(); app.add_middleware(CORSMiddleware,allow_origins=["*"],allow_methods=["*"],allow_headers=["*"])
 class Chat(BaseModel): messages: list; 
 @app.post("/chat")

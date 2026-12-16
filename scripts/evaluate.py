@@ -2,7 +2,6 @@
 import sys, json, csv, os, re, torch
 from common import *; from rewards import score, components
 from transformers import AutoTokenizer, AutoModelForCausalLM
-from peft import PeftModel
 BASE=os.environ.get("BASE","Qwen/Qwen2.5-1.5B-Instruct"); RUN=os.environ.get("RUN","runs/eq1"); N=int(os.environ.get("N_EVAL",60))
 tok=AutoTokenizer.from_pretrained(BASE); tok.padding_side="left"; gpu=torch.cuda.is_available()
 def gen_all(model,rows):
@@ -17,7 +16,7 @@ ev=read("data/proc/eval.jsonl"); sup=[r for r in ev if r["type"]=="support"][:N]
 res={}
 for tag in ["base"]+[t for t in ["sft","dpo","grpo"] if os.path.exists(f"{RUN}/{t}")]:
     m=AutoModelForCausalLM.from_pretrained(BASE,dtype=torch.float16 if gpu else torch.float32,device_map="auto" if gpu else None)
-    if tag!="base": m=PeftModel.from_pretrained(m,f"{RUN}/{tag}").merge_and_unload()
+    m=apply_adapters(m,RUN,tag)
     outs=gen_all(m,ev); rows=[]; fails={}
     for r,o in zip(ev,outs):
         s,c=score(r["prompt"][-1]["content"],o); rows.append({"type":r["type"],"user":r["prompt"][-1]["content"],"reply":o,"score":s,**c})

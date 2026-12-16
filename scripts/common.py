@@ -13,3 +13,12 @@ def read(p): return [json.loads(l) for l in open(p)]
 def write(p, rows):
     with open(p,"w") as f:
         for r in rows: f.write(json.dumps(r)+"\n")
+STAGE_ORDER = ["sft", "dpo", "grpo"]
+def apply_adapters(model, run, tag):
+    """Merge the stage adapters up to and including `tag` into `model` (tag="base" is a no-op)."""
+    if tag == "base": return model
+    import os
+    from peft import PeftModel
+    for stage in STAGE_ORDER[:STAGE_ORDER.index(tag)+1]:
+        if os.path.exists(f"{run}/{stage}"): model = PeftModel.from_pretrained(model, f"{run}/{stage}").merge_and_unload()
+    return model

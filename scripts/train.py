@@ -9,7 +9,7 @@ STAGES=os.environ.get("STAGES","sft,dpo,grpo").split(",")
 os.makedirs(RUN,exist_ok=True); random.seed(1)
 from datasets import Dataset
 from transformers import AutoTokenizer, AutoModelForCausalLM
-from peft import LoraConfig, PeftModel
+from peft import LoraConfig
 tok=AutoTokenizer.from_pretrained(BASE); tok.padding_side="left"
 gpu=torch.cuda.is_available(); dt=torch.float16 if gpu else torch.float32
 lora=LoraConfig(r=32,lora_alpha=64,lora_dropout=0.05,target_modules=["q_proj","k_proj","v_proj","o_proj","gate_proj","up_proj","down_proj"],task_type="CAUSAL_LM")
@@ -45,10 +45,8 @@ def common_args(name,**kw):
     d=dict(output_dir=f"{RUN}/{name}",per_device_train_batch_size=2 if gpu else 1,gradient_accumulation_steps=8,learning_rate=kw.pop("lr",1e-4),
       logging_steps=5,save_strategy="no",report_to="none",fp16=gpu,max_steps=2 if SMOKE else -1,gradient_checkpointing=True,use_cpu=not gpu)
     d.update(kw); return d
-def load(path=None):
-    m=AutoModelForCausalLM.from_pretrained(BASE,torch_dtype=dt)
-    if path: m=PeftModel.from_pretrained(m,path,is_trainable=True).merge_and_unload()
-    return m
+def load(tag="base"):
+    return apply_adapters(AutoModelForCausalLM.from_pretrained(BASE,dtype=dt),RUN,tag)
 def dump_log(trainer,name):
     json.dump(trainer.state.log_history,open(f"{RUN}/{name}_log.json","w"),indent=1)
 if "sft" in STAGES:
@@ -62,7 +60,7 @@ if "dpo" in STAGES:
     rows=read("data/proc/dpo_safety.jsonl")
     for r in rows: r["prompt"]=[{"role":"system","content":SYSTEM}]+r["prompt"]
     rows=[{k:r[k] for k in("prompt","chosen","rejected")} for r in rows][:N_DPO]
-    t=DPOTrainer(model=load(f"{RUN}/sft"),args=DPOConfig(**common_args("dpo",lr=5e-6,beta=0.1,max_length=512,num_train_epochs=1)),train_dataset=Dataset.from_list(rows),processing_class=tok,peft_config=lora,callbacks=[LiveCB('dpo')])
+    t=DPOTrainer(model=load("sft"),args=DPOConfig(**common_args("dpo",lr=5e-6,beta=0.1,max_length=512,num_train_epochs=1)),train_dataset=Dataset.from_list(rows),processing_class=tok,peft_config=lora,callbacks=[LiveCB('dpo')])
     t.train(); t.save_model(f"{RUN}/dpo"); dump_log(t,"dpo"); del t; torch.cuda.empty_cache()
 if "grpo" in STAGES:
     from trl import GRPOTrainer, GRPOConfig
@@ -75,7 +73,7 @@ if "grpo" in STAGES:
             u=p[-1]["content"]; s,comp=score(u,c[0]["content"]); out.append(s)
             reward_log.write(json.dumps({"user":u,"reply":c[0]["content"],"score":s,**comp})+"\n"); reward_log.flush()
         return out
-    t=GRPOTrainer(model=load(f"{RUN}/dpo") if os.path.exists(f"{RUN}/dpo") else load(f"{RUN}/sft"),reward_funcs=eq_reward,
+    t=GRPOTrainer(model=load("dpo"),reward_funcs=eq_reward,
       args=GRPOConfig(**common_args("grpo",lr=1e-5,num_generations=4,per_device_train_batch_size=4,gradient_accumulation_steps=2,max_completion_length=160,temperature=0.9,max_steps=2 if SMOKE else N_GRPO//4)),
       train_dataset=Dataset.from_list(prompts),processing_class=tok,peft_config=lora,callbacks=[LiveCB('grpo',every=10)])
     t.train(); t.save_model(f"{RUN}/grpo"); dump_log(t,"grpo")

@@ -2,7 +2,6 @@
 import os, json, torch, numpy as np
 from common import *
 from transformers import AutoTokenizer, AutoModelForCausalLM
-from peft import PeftModel
 from sklearn.linear_model import LogisticRegression
 BASE=os.environ.get("BASE","Qwen/Qwen2.5-1.5B-Instruct"); RUN=os.environ.get("RUN","runs/eq1"); TAG=os.environ.get("TAG","grpo")
 tok=AutoTokenizer.from_pretrained(BASE); gpu=torch.cuda.is_available()
@@ -18,7 +17,7 @@ def acts(m):
 res={}
 for tag in ["base",TAG]:
     m=AutoModelForCausalLM.from_pretrained(BASE,dtype=torch.float16 if gpu else torch.float32,device_map="auto" if gpu else None)
-    if tag!="base" and os.path.exists(f"{RUN}/{TAG}"): m=PeftModel.from_pretrained(m,f"{RUN}/{TAG}").merge_and_unload()
+    m=apply_adapters(m,RUN,tag)
     A=acts(m); n=len(y)*3//4; accs=[]; dirs=[]
     for L in range(A.shape[1]):
         c=LogisticRegression(max_iter=300).fit(A[:n,L],y[:n]); accs.append(float(c.score(A[n:,L],y[n:]))); dirs.append(c.coef_[0])
